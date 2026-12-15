@@ -9,7 +9,7 @@ class ShopWebLinkTest {
     @Test void firstWebUseRecordsTheOneTimeTutorial() throws Exception {
         var server = org.mockbukkit.mockbukkit.MockBukkit.mock();
         try {
-            var player = server.addPlayer();
+            var player = TestPlayers.add(server);
             GovPlugin plugin = org.mockbukkit.mockbukkit.MockBukkit.load(GovPlugin.class);
             var field = GovPlugin.class.getDeclaredField("data");
             field.setAccessible(true);
@@ -26,7 +26,7 @@ class ShopWebLinkTest {
 
     @Test void linkOpensThePrivatePageWithoutTypingAnId() {
         var link = ShopCommands.webLink("https://restocker.example/base/", "abc_DEF-123");
-        assertEquals("Open my shops (expires in 24h)", ((TextComponent) link).content());
+        assertEquals("Open my shops (stays open while you use it)", ((TextComponent) link).content());
         assertNotNull(link.clickEvent());
         assertEquals(ClickEvent.Action.OPEN_URL, link.clickEvent().action());
         assertEquals("https://restocker.example/base/shops/abc_DEF-123", ((net.kyori.adventure.text.event.ClickEvent.Payload.Text) link.clickEvent().payload()).value());

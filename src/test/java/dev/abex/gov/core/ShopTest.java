@@ -17,6 +17,33 @@ class ShopTest {
   shops=new ShopService(data,book,money);
   money.deposit(buyer,100); money.deposit(seller,100);
  }
+ @Test void adminTradesOnlyTouchCustomerAndPersist(@TempDir Path dir) throws Exception {
+  String key="world:1:64:1";
+  assertFalse(shops.create(seller,key,inCity,"gold_ingot",5,20,15,false,true,false,0).ok());
+  assertTrue(data.shops.isEmpty());
+  assertTrue(shops.create(mayor,key,inCity,"gold_ingot",5,20,15,false,true,true,0).ok());
+  Shop admin=data.shops.get(key); assertNull(admin.owner); assertNull(admin.city);
+  EconomyPort customerOnly=new EconomyPort() {
+   public double balance(UUID id) { assertEquals(buyer,id); return money.balance(id); }
+   public boolean withdraw(UUID id,double amount) { assertEquals(buyer,id); return money.withdraw(id,amount); }
+   public void deposit(UUID id,double amount) { assertEquals(buyer,id); money.deposit(id,amount); }
+  };
+  ShopService service=new ShopService(data,book,customerOnly);
+  for(int i=0;i<100;i++) assertTrue(service.sell(buyer,key,0).ok());
+  assertEquals(1600,money.balance(buyer));
+  assertTrue(service.buy(buyer,key,0).ok()); assertEquals(1580,money.balance(buyer));
+  assertEquals(0,city.balance); assertTrue(city.ledger.isEmpty()); assertEquals(100,money.balance(seller));
+  assertFalse(service.canAccess(mayor,key)); assertFalse(service.remove(mayor,key).ok());
+  assertTrue(service.of(mayor).isEmpty()); assertTrue(service.salesOf(mayor).isEmpty());
+  Sale sale=data.sales.get(0); assertNull(sale.owner());
+  assertTrue(SaleFeed.body(sale,"test","ignored","Buyer").contains("\"owner_name\":\"SERVER\""));
+  assertTrue(SaleFeed.body(sale,"test","ignored","Buyer").contains("00000000-0000-0000-0000-000000000000"));
+  assertTrue(ShopLog.line(sale,"Buyer",0,java.time.ZoneOffset.UTC).contains("SERVER"));
+  JsonStore store=new JsonStore(dir.resolve("data.json")); store.save(data);
+  GovData loaded=store.load(); assertTrue(loaded.shops.get(key).admin());
+  assertTrue(new ShopService(loaded,book,customerOnly).sell(buyer,key,1).ok());
+  assertEquals(1595,money.balance(buyer));
+ }
  @Test void playerShopBuyAndSellMoveMoney() {
   assertTrue(shops.create(seller,"world:300:64:5",wild,"diamond",2,10,4,false,0).ok());
   assertTrue(shops.buy(buyer,"world:300:64:5",0).ok());
@@ -92,4 +119,22 @@ class ShopTest {
   Shop s=store.load().shops.get("world:300:64:5");
   assertEquals(seller,s.owner); assertEquals("diamond",s.item); assertEquals(2,s.qty); assertEquals(10,s.buy); assertEquals(4,s.sell);
  }
+
+ @Test void fractionalCentCreationAndSavedLegacyPricesCannotMoveMoney(@TempDir Path dir) throws Exception {
+  String key="world:1:64:1";
+  for(double bad:new double[]{0,0.004,0.005,1.001}) {
+   assertFalse(shops.create(mayor,key,inCity,"bread",1,bad,1,true,0).ok());
+   assertFalse(shops.create(mayor,key,inCity,"bread",1,1,bad,true,0).ok());
+  }
+  assertTrue(shops.create(mayor,key,inCity,"bread",1,1,1,true,0).ok());
+  city.balance=100;
+  Shop shop=data.shops.get(key); shop.buy=0.004; shop.sell=0.005;
+  JsonStore store=new JsonStore(dir.resolve("data.json")); store.save(data);
+  GovData loaded=store.load(); var restoredBook=new LandBook(loaded,Phase1Test.roles(),new ClaimSettings(3,0));
+  var restored=new ShopService(loaded,restoredBook,money);
+  assertFalse(restored.buy(buyer,key,0).ok()); assertFalse(restored.sell(buyer,key,0).ok());
+  assertEquals(100,money.balance(buyer)); assertEquals(100,restoredBook.land("City").orElseThrow().balance);
+  assertTrue(loaded.sales.isEmpty());
+ }
+
 }

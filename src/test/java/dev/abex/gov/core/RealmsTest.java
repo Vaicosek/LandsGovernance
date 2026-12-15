@@ -50,7 +50,21 @@ class RealmsTest {
         joinBeta(0);realm.balance=40;beta.members.put(visitor,"Member");
         assertTrue(book.delete(a,"Alpha",1).ok());assertEquals("Beta",realm.capital);assertEquals(b,realms.ruler(realm));
         money.failDeposit=true;assertFalse(book.adminDelete("Beta").ok());assertEquals(40,realm.balance);
-        money.failDeposit=false;assertTrue(book.adminDelete("Beta").ok());assertTrue(realms.list().isEmpty());assertEquals(40,money.balance(b));
+        money.failDeposit=false;assertTrue(book.adminDelete("Beta").ok());assertTrue(realms.list().isEmpty());assertEquals(140,money.balance(b));
+    }
+    @Test void realmPayoutFailureAfterCityPaymentIsRetrySafe() {
+        realm.balance=40;
+        book.setEconomy(new EconomyPort() {
+            public double balance(UUID id){return money.balance(id);}
+            public boolean withdraw(UUID id,double n){return money.withdraw(id,n);}
+            public void deposit(UUID id,double n){money.deposit(id,n);money.failDeposit=true;}
+        });
+        assertFalse(book.delete(a,"Alpha",1).ok());
+        assertSame(alpha,book.land("Alpha").orElseThrow());
+        assertSame(realm,realms.ofCity("Alpha").orElseThrow());
+        assertEquals(0,alpha.balance);assertEquals(90,money.balance(a));assertEquals(40,realm.balance);
+        money.failDeposit=false;book.setEconomy(money);
+        assertTrue(book.delete(a,"Alpha",2).ok());assertEquals(130,money.balance(a));
     }
     @Test void deleteRefundsToCapital(){realm.balance=22;assertTrue(realms.delete(a,realm,1,false).ok());assertEquals(112,alpha.balance);assertTrue(realms.ofCity("Alpha").isEmpty());}
     @Test void taxIsDailySkipsCapitalConservesAndKicks(){
@@ -169,4 +183,45 @@ class RealmsTest {
         assertTrue(realms.arrive(a,realm,2,()->true).ok());assertEquals(5,realm.balance);
         money.failDeposit=true;assertFalse(realms.withdraw(a,realm,5,3,false).ok());assertEquals(5,realm.balance);
     }
+
+    RealmService replaceEconomy(EconomyPort economy) {
+        return new RealmService(data,book,cityGov,economy,RealmSettings.defaults(),RealmService.defaultRoles(),
+                UUID::toString,(n,m)->{},m->{});
+    }
+    @Test void lastRealmPayoutAndRefundRetryRoundAccumulatedBalances() {
+        EconomyPort strict = new EconomyPort() {
+            public double balance(UUID id){return money.balance(id);}
+            public boolean withdraw(UUID id,double amount){return money.withdraw(id,amount);}
+            public void deposit(UUID id,double amount){
+                if(!MoneyAmounts.positive(amount))throw new IllegalArgumentException("not cents");
+                money.deposit(id,amount);
+            }
+        };
+        realms=replaceEconomy(strict);book.setEconomy(strict);alpha.balance=0;realm.balance=0.1+0.2;
+        assertTrue(book.delete(a,"Alpha",1).ok());assertEquals(0.3,money.balance(a));assertEquals(0,realm.balance);
+        data.pendingRefunds.put(visitor,0.1+0.2);realms.tick(2);
+        assertEquals(0.3,money.balance(visitor));assertTrue(data.pendingRefunds.isEmpty());
+        data.pendingRefunds.put(visitor,5.55e-17);realms.tick(3);
+        assertEquals(0.3,money.balance(visitor));assertTrue(data.pendingRefunds.isEmpty());
+    }
+    @Test void realmNoProviderPreflightRunsBeforeAnyCityOrEstatePayout() {
+        realms=replaceEconomy(null);realm.balance=5.55e-17;
+        assertTrue(book.createEstate(a,"Estate",a,alpha.spawn,0).ok());
+        Estate estate=book.estate("Estate").orElseThrow();estate.balance=10;
+        assertEquals(LandBook.MONEY_OFF,book.delete(a,"Alpha",1).message());
+        assertEquals(90,alpha.balance);assertEquals(10,estate.balance);assertEquals(0,money.balance(a));
+        assertTrue(estate.ledger.isEmpty());assertEquals(5.55e-17,realm.balance);
+        book.setEconomy(null);assertTrue(book.adminDelete("Alpha",2).ok());
+        assertEquals(0,realm.balance);assertEquals(0,estate.balance);assertTrue(realms.list().isEmpty());
+    }
+    @Test void realmElectionPreflightProtectsOnlyCityAndCapitalBeforePaying() {
+        realm.balance=40;elected(8*DAY);
+        assertFalse(book.delete(a,"Alpha",8*DAY).ok());
+        assertEquals(90,alpha.balance);assertEquals(40,realm.balance);assertEquals(0,money.balance(a));
+        joinBeta(8*DAY);
+        assertFalse(book.delete(a,"Alpha",8*DAY).ok());assertEquals("Alpha",realm.capital);
+        assertTrue(book.delete(b,"Beta",8*DAY).ok());
+        assertTrue(book.adminDelete("Alpha",8*DAY).ok());assertTrue(realms.list().isEmpty());
+    }
+
 }

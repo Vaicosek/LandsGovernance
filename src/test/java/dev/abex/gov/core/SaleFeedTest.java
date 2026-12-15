@@ -97,4 +97,19 @@ class SaleFeedTest {
         assertEquals("cities:1", data.saleFeed.getFirst().eventId());
         assertEquals("cities:2", data.saleFeed.getLast().eventId());
     }
+
+    @Test void onlyDurableSalesSendEvenWhileNewSalesKeepArriving() {
+        GovData data = new GovData(); SaleFeed queue = new SaleFeed(data, message -> fail(message));
+        queue.enqueue(sale(1), "server:region", "Owner", "Buyer");
+        assertTrue(queue.due(0, 0).isEmpty());
+        for (int id = 2; id <= 100; id++) {
+            queue.enqueue(sale(id), "server:region", "Owner", "Buyer");
+            var pending = queue.due(0, id - 1).orElseThrow();
+            assertEquals("server:region:" + (id - 1), pending.eventId());
+            queue.complete(pending, 200, 0);
+            assertTrue(queue.due(0, id - 1).isEmpty());
+        }
+        assertEquals("server:region:100", queue.due(0, 100).orElseThrow().eventId());
+    }
+
 }

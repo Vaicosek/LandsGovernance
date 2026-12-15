@@ -13,12 +13,13 @@ class ShopWebTest {
         book.setEconomy(money);
         ShopService shops = new ShopService(data, book, money);
         UUID owner = UUID.randomUUID(), mayor = UUID.randomUUID(), buyer = UUID.randomUUID();
-        assertTrue(shops.create(owner, "world:300:64:5", new ChunkPos("world", 18, 0), "diamond", 2, 0, 4, false, 0).ok());
-        assertTrue(shops.create(buyer, "world:400:64:5", new ChunkPos("world", 25, 0), "iron_ingot", 1, 0, -1, false, 0).ok());
+        money.deposit(buyer, 10);
+        assertTrue(shops.create(owner, "world:300:64:5", new ChunkPos("world", 18, 0), "diamond", 2, 0.01, 4, false, 0).ok());
+        assertTrue(shops.create(buyer, "world:400:64:5", new ChunkPos("world", 25, 0), "iron_ingot", 1, 0.01, -1, false, 0).ok());
         Spot spot = new Spot("world", 1, 70, 1, 0, 0);
         book.create(mayor, "City", spot, 0);
         book.invite(mayor, "City", owner, 0); book.join(owner, "City", 0);
-        shops.create(mayor, "world:1:64:1", spot.chunk(), "bread", 1, 0, -1, true, 0);
+        shops.create(mayor, "world:1:64:1", spot.chunk(), "bread", 1, 0.01, -1, true, 0);
         var before = ShopWeb.snapshot(shops, owner, "Owner", "cities", "token", 100, s -> 3, id -> "Buyer");
         assertEquals(2, before.shops().size());
         book.land("City").orElseThrow().members.put(owner, book.roles().top());
@@ -57,5 +58,32 @@ class ShopWebTest {
         assertEquals("450325e9298f1d0fd4bddb5cf4c50ced0e969999aa8937b4599414a050b2b969", SaleFeed.signature("k", 1700000000000L, body));
         assertNotEquals(SaleFeed.signature("k", 1700000000000L, body),
                 SaleFeed.signature("k", 1700000000000L, body + " "));
+    }
+
+    @Test void depotReportListsStockSuppliesAndLastFiftyPayoutsAndIsOmittedWhenEmpty() {
+        GovData data = new GovData();
+        LandBook book = new LandBook(data, Phase1Test.roles(), new ClaimSettings(3, 0));
+        var money = new Phase1Test.FakeEconomy();
+        book.setEconomy(money);
+        ShopService shops = new ShopService(data, book, money);
+        UUID owner = UUID.randomUUID(), supplier = UUID.randomUUID();
+        assertNull(ShopWeb.snapshot(shops, owner, "Owner", "cities", "t", 1, s -> 0, id -> "x").depot());
+        assertFalse(JsonParser.parseString(ShopWeb.snapshot(shops, owner, "Owner", "cities", "t", 1, s -> 0, id -> "x").body()).getAsJsonObject().has("depot"));
+        Depot depot = new Depot(); depot.key = "world:10:64:10"; depot.city = "Nova"; depot.creator = owner;
+        depot.deposit(supplier, "oak", "OAK_LOG", 128); depot.deposit(owner, "oak", "OAK_LOG", 12);
+        data.depotPayouts.put(supplier, new ArrayList<>());
+        for (int i = 0; i < 60; i++) data.depotPayouts.get(supplier).add(new DepotPayout(i, depot.key, "oak", 16, 1.5, "supplier"));
+        data.depots.put(depot.key, depot);
+        var mine = shops.depotReport(owner);
+        assertEquals(1, mine.stock().size());
+        assertEquals(140, mine.stock().getFirst().count());
+        assertEquals("Nova", mine.stock().getFirst().city());
+        assertEquals(12, mine.supplied().getFirst().count());
+        var theirs = shops.depotReport(supplier);
+        assertTrue(theirs.stock().isEmpty());
+        assertEquals(128, theirs.supplied().getFirst().count());
+        assertEquals(50, theirs.payouts().size());
+        var json = JsonParser.parseString(ShopWeb.snapshot(shops, supplier, "S", "cities", "t", 1, s -> 0, id -> "x").body()).getAsJsonObject();
+        assertTrue(json.getAsJsonObject("depot").has("stock") && json.getAsJsonObject("depot").has("supplied") && json.getAsJsonObject("depot").has("payouts"));
     }
 }

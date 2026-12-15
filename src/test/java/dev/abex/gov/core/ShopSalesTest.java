@@ -77,7 +77,8 @@ class ShopSalesTest {
     }
 
     @Test void capsRowsWithoutReusingIdsEvenAfterReload(@TempDir Path dir) throws Exception {
-        Shop shop = data.shops.get(key); shop.buy = 0;
+        Shop shop = data.shops.get(key); shop.buy = 0.01;
+        money.deposit(buyer, 100); // Enough for 10,006 minimum-price trades.
         for (int i = 0; i < 10_005; i++) assertTrue(shops.buy(buyer, key, i).ok());
         assertEquals(10_000, data.sales.size());
         assertEquals(6, data.sales.getFirst().id());
@@ -116,7 +117,7 @@ class ShopSalesTest {
         Path path = dir.resolve("old.json"); Files.writeString(path, "{}");
         GovData loaded = new JsonStore(path).load();
         ShopService restored = new ShopService(loaded, new LandBook(loaded, Phase1Test.roles(), new ClaimSettings(3, 0)), money);
-        restored.create(owner, key, new ChunkPos("world", 18, 0), "diamond", 1, 0, -1, false, 0);
+        restored.create(owner, key, new ChunkPos("world", 18, 0), "diamond", 1, 0.01, -1, false, 0);
         assertTrue(restored.buy(buyer, key, 1).ok());
         assertEquals(1, restored.unread(owner).size());
         assertEquals(1, loaded.sales.getFirst().id());

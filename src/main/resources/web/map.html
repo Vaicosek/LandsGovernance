@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V Cities map</title>
+<style>
+  :root { --bg: #1b1d20; --text: #efece5; --muted: #aaa59b; --rule: #3b3e43; --accent: #c9b37a; --down: #d87a6a; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 18px/1.5 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; margin-bottom: 12px; }
+  h1 { font-size: 26px; font-weight: 600; margin: 0; }
+  header .muted { color: var(--muted); }
+  select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--rule); padding: 2px 6px; }
+  canvas { display: block; width: 100%; height: 66vh; min-height: 320px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); cursor: grab; touch-action: none; }
+  canvas.drag { cursor: grabbing; }
+  #scale, #key { color: var(--muted); margin-top: 6px; }
+  #here { min-height: 1.5em; margin: 8px 0 28px; color: var(--muted); }
+  #here b { color: var(--text); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 12px 6px 0; border-bottom: 1px solid var(--rule); }
+  td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--rule); }
+  td.n, th.n { text-align: right; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover td { color: var(--accent); }
+  .war { color: var(--down); }
+  .swatch { display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; }
+  @media (max-width: 640px) { .wide { display: none; } td, th { padding-right: 8px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title">V Cities</h1>
+    <label>World <select id="world"></select></label>
+    <span class="muted" id="updated"></span>
+  </header>
+  <canvas id="map"></canvas>
+  <div id="scale"></div>
+  <div id="key">Striped chunk: lot for sale. Grey with "(ruins)": city in ruins. Red border: city at war. Square away from its city: outpost, named under it.</div>
+  <div id="here">Drag to move, scroll to zoom. Numbers on the top and left edges are chunk coordinates.</div>
+  <table>
+    <thead><tr><th>City</th><th class="wide">Realm</th><th>Owner</th><th class="n">Members</th><th class="n">Chunks</th><th class="n wide">Lots on offer</th><th></th></tr></thead>
+    <tbody id="cities"></tbody>
+  </table>
+</main>
+<script>
+const cv = document.getElementById('map'), g = cv.getContext('2d');
+let data = null, world = null, cells = new Map(), view = null, drag = null;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+async function load() {
+  try {
+    data = await (await fetch('cities.json', { cache: 'no-store' })).json();
+  } catch { document.getElementById('updated').textContent = 'The map server did not answer.'; return; }
+  document.getElementById('title').textContent = (data.server || 'V Cities') + ' map';
+  document.getElementById('updated').textContent = 'Updated ' + new Date(data.updated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const sel = document.getElementById('world'), names = Object.keys(data.worlds || {});
+  if (!world || !names.includes(world)) world = names.includes('world') ? 'world' : names[0] || null;
+  sel.innerHTML = names.map(n => `<option${n === world ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  sel.parentElement.style.display = names.length > 1 ? '' : 'none';
+  index(); table(); if (!view) { const w = decodeURIComponent(location.hash.slice(1)); fit(cities().find(c => c.name === w)); } draw();
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])) }
+function cities() { return (data && world && data.worlds[world]) || [] }
+function index() {
+  cells = new Map();
+  for (const c of cities()) {
+    const sale = new Set(c.forSale.map(p => p.join(','))), post = new Set(c.outposts.map(p => p.join(',')));
+    for (const p of c.chunks) cells.set(p.join(','), { city: c, sale: sale.has(p.join(',')), outpost: post.has(p.join(',')) });
+  }
+}
+function fit(only) {
+  const list = only ? [only] : cities();
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const c of list) for (const [x, z] of c.chunks) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z) }
+  if (x0 === Infinity) { x0 = z0 = -8; x1 = z1 = 8 }
+  const pad = only ? 3 : 3, w = cv.clientWidth, h = cv.clientHeight;
+  const s = Math.max(0.02, Math.min(48, Math.min(w / (x1 - x0 + 1 + 2 * pad), h / (z1 - z0 + 1 + 2 * pad))));
+  view = { s, cx: (x0 + x1 + 1) / 2, cz: (z0 + z1 + 1) / 2 };
+}
+function toScreen(x, z) { return [(x - view.cx) * view.s + cv.clientWidth / 2, (z - view.cz) * view.s + cv.clientHeight / 2] }
+function toChunk(px, py) { return [Math.floor((px - cv.clientWidth / 2) / view.s + view.cx), Math.floor((py - cv.clientHeight / 2) / view.s + view.cz)] }
+
+function draw() {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = w * dpr; cv.height = h * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = css('--bg'); g.fillRect(0, 0, w, h);
+  if (!view) return;
+  const s = view.s, text = css('--text'), down = css('--down');
+  grid(w, h);
+  for (const [k, cell] of cells) {
+    const [x, z] = k.split(',').map(Number), [px, py] = toScreen(x, z);
+    if (px < -s || py < -s || px > w || py > h) continue;
+    g.fillStyle = cell.city.ruined ? '#57544e' : cell.city.colour;
+    g.globalAlpha = 0.8; g.fillRect(px, py, s + 0.5, s + 0.5); g.globalAlpha = 1;
+    if (cell.sale && s >= 6) {
+      g.save(); g.beginPath(); g.rect(px, py, s, s); g.clip(); g.strokeStyle = text; g.globalAlpha = 0.55; g.lineWidth = 1;
+      for (let d = -s; d < s; d += 5) { g.beginPath(); g.moveTo(px + d, py + s); g.lineTo(px + d + s, py); g.stroke() }
+      g.restore();
+    }
+  }
+  // borders only where a chunk meets another city or the wild
+  for (const [k, cell] of cells) {
+    const [x, z] = k.split(',').map(Number), [px, py] = toScreen(x, z);
+    if (px < -s || py < -s || px > w || py > h) continue;
+    g.strokeStyle = cell.city.atWar ? down : text; g.lineWidth = cell.city.atWar ? 2 : 1; g.globalAlpha = cell.city.atWar ? 1 : 0.7;
+    for (const [dx, dz, ax, ay, bx, by] of [[1, 0, 1, 0, 1, 1], [-1, 0, 0, 0, 0, 1], [0, 1, 0, 1, 1, 1], [0, -1, 0, 0, 1, 0]]) {
+      const n = cells.get((x + dx) + ',' + (z + dz));
+      if (n && n.city === cell.city) continue;
+      g.beginPath(); g.moveTo(px + ax * s, py + ay * s); g.lineTo(px + bx * s, py + by * s); g.stroke();
+    }
+    g.globalAlpha = 1;
+  }
+  // city dots (far out) and names; names are placed so none covers another
+  const serif = '"Iowan Old Style", "Palatino Linotype", Georgia, serif';
+  g.font = `600 ${Math.max(13, Math.min(20, s * 0.9))}px ${serif}`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  const placed = [], far = s < 3;
+  const list = cities().map(c => {
+    let sx = 0, sz = 0; for (const [x, z] of c.chunks) { sx += x; sz += z }
+    const [px, py] = toScreen(sx / c.chunks.length + 0.5, sz / c.chunks.length + 0.5);
+    return { c, px, py };
+  }).sort((a, b) => a.py - b.py || a.px - b.px);
+  if (far) for (const it of list) placed.push({ x: it.px - 7, y: it.py - 7, w: 14, h: 14, own: it.c }); // dots are obstacles too
+  else for (const [k] of cells) { const [x, z] = k.split(',').map(Number), [qx, qy] = toScreen(x, z); placed.push({ x: qx, y: qy, w: s, h: s }) } // so are lots: a name goes beside the land, never over it
+  const inside = r => r.x >= 36 && r.y >= 20 && r.x + r.w <= w - 2 && r.y + r.h <= h - 2;
+  for (const it of list) {
+    const { c, px, py } = it, label = c.ruined ? c.name + ' (ruins)' : c.name, tw = g.measureText(label).width + 6, th = 20;
+    if (!far && (px < 0 || py < 0 || px > w || py > h)) continue; // its land is off screen: no name
+    const tries = [];
+    if (!far) tries.push([0, 0]);
+    for (let r = far ? 13 : 12; r <= (far ? 130 : 700); r += far ? 9 : 10)
+      for (let a = 0; a < 16; a++) { const t = (a * 22.5 - 90) * Math.PI / 180; tries.push([Math.cos(t) * (r + Math.abs(Math.cos(t)) * tw / 2), Math.sin(t) * r]) }
+    let pos = null;
+    for (const t of tries) {
+      const r = { x: px + t[0] - tw / 2, y: py + t[1] - th / 2, w: tw, h: th };
+      if (inside(r) && !placed.some(o => o.own !== c && r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h)) { pos = t; break }
+    }
+    if (!pos) continue; // no free spot on screen: skip the name rather than draw it over land or off the edge
+    placed.push({ x: px + pos[0] - tw / 2, y: py + pos[1] - th / 2, w: tw, h: th });
+    if (far) {
+      if (pos[0] || pos[1]) { g.strokeStyle = text; g.globalAlpha = 0.4; g.lineWidth = 1; g.beginPath(); g.moveTo(px, py); g.lineTo(px + pos[0], py + pos[1]); g.stroke(); g.globalAlpha = 1 }
+      g.fillStyle = c.ruined ? '#57544e' : c.colour; g.beginPath(); g.arc(px, py, 5, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = c.atWar ? down : text; g.lineWidth = 1; g.stroke();
+    }
+    g.lineWidth = 4; g.strokeStyle = css('--bg'); g.strokeText(label, px + pos[0], py + pos[1]);
+    g.fillStyle = text; g.fillText(label, px + pos[0], py + pos[1]);
+  }
+  if (!far) for (const c of cities()) for (const [x, z] of c.outposts) { // name each outpost under its square
+    const [qx, qy] = toScreen(x + 0.5, z + 1), label = c.name + ' outpost', tw = g.measureText(label).width;
+    if (qx - tw / 2 < 2 || qx + tw / 2 > w - 2 || qy + 20 > h - 2 || qy < 2) continue;
+    g.lineWidth = 4; g.strokeStyle = css('--bg'); g.strokeText(label, qx, qy + 11);
+    g.fillStyle = css('--muted'); g.fillText(label, qx, qy + 11);
+  }
+  edges(w, h);
+}
+// chunk grid under the cities, chunk numbers on the top and left edges
+function step() { for (const n of [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 4096]) if (n * view.s >= 28) return n; return 8192 }
+function grid(w, h) {
+  const n = step(), [x0, z0] = toChunk(0, 0), [x1, z1] = toChunk(w, h);
+  g.strokeStyle = css('--muted'); g.globalAlpha = n === 1 ? 0.22 : 0.18; g.lineWidth = 1; g.beginPath();
+  for (let x = Math.floor(x0 / n) * n; x <= x1 + 1; x += n) { const [px] = toScreen(x, 0); g.moveTo(Math.round(px) + 0.5, 0); g.lineTo(Math.round(px) + 0.5, h) }
+  for (let z = Math.floor(z0 / n) * n; z <= z1 + 1; z += n) { const [, py] = toScreen(0, z); g.moveTo(0, Math.round(py) + 0.5); g.lineTo(w, Math.round(py) + 0.5) }
+  g.stroke(); g.globalAlpha = 1;
+}
+function edges(w, h) {
+  const n = step(), [x0, z0] = toChunk(0, 0), [x1, z1] = toChunk(w, h), every = n * view.s >= 56 ? n : n * 2;
+  g.font = `13px ${'"Iowan Old Style", Georgia, serif'}`; g.fillStyle = css('--muted');
+  g.textBaseline = 'top'; g.textAlign = 'left';
+  for (let x = Math.ceil(x0 / every) * every; x <= x1; x += every) { const [px] = toScreen(x, 0); g.fillText(String(x), px + 3, 3) }
+  g.textBaseline = 'middle';
+  for (let z = Math.ceil(z0 / every) * every; z <= z1; z += every) { const [, py] = toScreen(0, z); if (py > 18) g.fillText(String(z), 4, py - 8) }
+  document.getElementById('scale').textContent = n === 1 ? 'One square is one chunk (16 blocks).' : `Grid lines are ${n} chunks apart (${n * 16} blocks).`;
+}
+function table() {
+  const rows = cities().map(c => `<tr data-city="${esc(c.name)}">
+    <td><span class="swatch" style="background:${c.ruined ? '#57544e' : c.colour}"></span>${esc(c.name)}</td>
+    <td class="wide">${c.realm ? esc(c.realm) : ''}</td><td>${esc(c.owner)}</td>
+    <td class="n">${c.members}</td><td class="n">${c.chunks.length}</td><td class="n wide">${c.forSale.length || ''}</td>
+    <td>${c.ruined ? 'Ruins' : c.atWar ? '<span class="war">At war</span>' : ''}</td></tr>`)
+  document.getElementById('cities').innerHTML = rows.join('');
+}
+document.getElementById('cities').addEventListener('click', e => {
+  const tr = e.target.closest('tr'); if (!tr) return;
+  const c = cities().find(c => c.name === tr.dataset.city); if (!c) return;
+  fit(c); draw(); cv.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+document.getElementById('world').addEventListener('change', e => { world = e.target.value; index(); table(); fit(); draw() });
+cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, cx: view.cx, cz: view.cz }; cv.classList.add('drag'); cv.setPointerCapture(e.pointerId) });
+cv.addEventListener('pointerup', () => { drag = null; cv.classList.remove('drag') });
+cv.addEventListener('pointermove', e => {
+  if (drag) { view.cx = drag.cx - (e.clientX - drag.x) / view.s; view.cz = drag.cz - (e.clientY - drag.y) / view.s; draw(); return }
+  const r = cv.getBoundingClientRect(), [x, z] = toChunk(e.clientX - r.left, e.clientY - r.top), cell = cells.get(x + ',' + z);
+  const where = `Chunk ${x}, ${z} (blocks ${x * 16} to ${x * 16 + 15}, ${z * 16} to ${z * 16 + 15})`;
+  document.getElementById('here').innerHTML = !cell ? where + ': wilderness.'
+    : `${where}: <b>${esc(cell.city.name)}</b>${cell.city.realm ? ' in ' + esc(cell.city.realm) : ''}, owner ${esc(cell.city.owner)}`
+      + (cell.outpost ? ', outpost' : '') + (cell.sale ? ', lot on offer' : '') + (cell.city.ruined ? ', in ruins' : '') + (cell.city.atWar ? ', at war' : '') + '.';
+});
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const bx = (mx - cv.clientWidth / 2) / view.s + view.cx, bz = (my - cv.clientHeight / 2) / view.s + view.cz;
+  view.s = Math.max(0.02, Math.min(80, view.s * (e.deltaY < 0 ? 1.2 : 1 / 1.2)));
+  view.cx = bx - (mx - cv.clientWidth / 2) / view.s; view.cz = bz - (my - cv.clientHeight / 2) / view.s; draw();
+}, { passive: false });
+window.addEventListener('resize', draw);
+load(); setInterval(load, 30000);
+</script>
+</body>
+</html>

@@ -34,13 +34,14 @@ final class ShopFeed {
     }
 
     private String name(UUID id) {
+        if (id == null) return "SERVER";
         String name = plugin.getServer().getOfflinePlayer(id).getName();
         return name == null ? id.toString() : name;
     }
 
     private void pump() {
         if (busy || stopped) return;
-        var pending = queue.due(System.currentTimeMillis()).orElse(null);
+        var pending = queue.due(System.currentTimeMillis(), plugin.durableSaleId()).orElse(null);
         if (pending == null) return;
         busy = true;
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
@@ -65,10 +66,13 @@ final class ShopFeed {
         return enabled && !plugin.getConfig().getString("feed.web_base", "").isBlank();
     }
 
-    void web(String body, java.util.function.Consumer<Boolean> done) {
+    void web(String body, java.util.function.Consumer<Boolean> done) { post("webview", body, done); }
+
+    /** Signed POST of a page snapshot to the bot's endpoint next to the feed url (webview, citypage). */
+    void post(String path, String body, java.util.function.Consumer<Boolean> done) {
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             int status;
-            try { status = send(body, URI.create(url).resolve("webview").toString()); }
+            try { status = send(body, URI.create(url).resolve(path).toString()); }
             catch (IllegalArgumentException ex) { status = 0; }
             boolean ok = status >= 200 && status < 300;
             if (stopped) return;

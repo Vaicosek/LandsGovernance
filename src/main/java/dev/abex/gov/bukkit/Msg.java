@@ -8,9 +8,53 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.command.CommandSender;
 
 final class Msg {
-    private static final Component PREFIX = Component.text("Cities ", NamedTextColor.GOLD);
+    private static final Component PREFIX = Component.text("V Cities ", NamedTextColor.GOLD);
 
     private Msg() {
+    }
+
+    static Component prefix() {
+        return PREFIX;
+    }
+
+    static java.util.UUID testPlayer;
+    static java.util.function.Consumer<String> testEcho;
+
+    /** Set by the plugin: lets every message show the display names of renamed cities and realms. */
+    static dev.abex.gov.core.LandBook names;
+    static dev.abex.gov.core.RealmService nameRealms;
+
+    static Component renamed(Component message) {
+        if (names == null) return message;
+        var swap = dev.abex.gov.core.Names.swaps(names, nameRealms);
+        if (swap.isEmpty()) return message;
+        return message.replaceText(net.kyori.adventure.text.TextReplacementConfig.builder().match(dev.abex.gov.core.Names.pattern(swap))
+                .replacement((result, builder) -> builder.content(swap.get(result.group()))).build());
+    }
+
+    static void send(CommandSender recipient, Component message) {
+        message = renamed(message);
+        recipient.sendMessage(message);
+        if (testEcho != null && recipient instanceof org.bukkit.entity.Player player
+                && player.getUniqueId().equals(testPlayer))
+            testEcho.accept(net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(message)
+                    + links(message));
+    }
+
+    // Click targets aren't in the plain text, so the test echo appends them (the web link is one).
+    private static String links(Component c) {
+        StringBuilder out = new StringBuilder();
+        ClickEvent click = c.clickEvent();
+        if (click != null && click.action() == ClickEvent.Action.OPEN_URL) out.append(" <").append(((ClickEvent.Payload.Text) click.payload()).value()).append(">");
+        for (Component child : c.children()) out.append(links(child));
+        return out.toString();
+    }
+
+    static void send(CommandSender recipient, String message) {
+        if (names != null) message = dev.abex.gov.core.Names.display(names, nameRealms, message);
+        recipient.sendMessage(message);
+        if (testEcho != null && recipient instanceof org.bukkit.entity.Player player
+                && player.getUniqueId().equals(testPlayer)) testEcho.accept(message);
     }
 
     static Component info(String text) {
@@ -22,7 +66,7 @@ final class Msg {
 
     static Component of(Result r) {
         Component c = PREFIX.append(Component.text(r.message(), r.ok() ? NamedTextColor.GREEN : NamedTextColor.RED));
-        if (echo != null) echo.sendMessage(Component.text(r.ok() ? "  ok: " : "  NO: ").append(c));
+        if (echo != null) send(echo, Component.text(r.ok() ? "  ok: " : "  NO: ").append(c));
         return c;
     }
 

@@ -89,55 +89,41 @@ class EstateFixesTest {
     }
 
     // Before the fix each operation returns false at the missing-provider check.
-    @Test void estateDeletionWithoutEconomyDropsAndLogsBalance() {
-        withoutEconomy();
-        List<LogRecord> logs = new ArrayList<>();
-        Logger logger = Logger.getLogger(LandBook.class.getName());
-        Handler handler = new Handler() {
-            public void publish(LogRecord record) { logs.add(record); }
-            public void flush() {}
-            public void close() {}
-        };
-        logger.addHandler(handler);
-        try {
-            assertTrue(book.deleteEstate(owner, "Shop").ok());
-            assertDissolved();
-            assertTrue(logs.stream().anyMatch(r -> r.getMessage().contains("Shop")
-                    && r.getMessage().contains("City") && r.getMessage().contains("12.0")));
-            assertFalse(book.deleteEstate(owner, "Shop").ok());
-            assertEquals(1, estate.ledger.size());
-        } finally { logger.removeHandler(handler); }
+    // With the money plugin off, nothing that would lose an estate's money goes through.
+    void assertRefusedAndKept(Result result) {
+        assertFalse(result.ok());
+        assertEquals(LandBook.MONEY_OFF, result.message());
+        assertEquals(12, estate.balance);
+        assertTrue(book.estate("Shop").isPresent());
     }
 
-    @Test void leavingWithoutEconomyDissolvesEstate() {
+    @Test void estateDeletionWithoutEconomyIsRefused() {
         withoutEconomy();
-        assertTrue(book.leave(owner, "City").ok());
-        assertDissolved();
-        assertFalse(city.members.containsKey(owner));
+        assertRefusedAndKept(book.deleteEstate(owner, "Shop"));
     }
 
-    @Test void kickingWithoutEconomyDissolvesEstate() {
+    @Test void leavingWithoutEconomyIsRefused() {
         withoutEconomy();
-        assertTrue(book.kick(mayor, "City", owner, NOW).ok());
-        assertDissolved();
-        assertFalse(city.members.containsKey(owner));
-        assertEquals(NOW, estate.ledger.getFirst().time());
+        assertRefusedAndKept(book.leave(owner, "City"));
+        assertTrue(city.members.containsKey(owner));
     }
 
-    @Test void banningWithoutEconomyDissolvesEstate() {
+    @Test void kickingWithoutEconomyIsRefused() {
         withoutEconomy();
-        assertTrue(book.ban(mayor, "City", owner, NOW).ok());
-        assertDissolved();
-        assertTrue(city.banned.contains(owner));
-        assertEquals(NOW, estate.ledger.getFirst().time());
+        assertRefusedAndKept(book.kick(mayor, "City", owner, NOW));
+        assertTrue(city.members.containsKey(owner));
     }
 
-    @Test void deletingCityWithoutEconomyDissolvesEstate() {
+    @Test void banningWithoutEconomyIsRefused() {
         withoutEconomy();
-        assertTrue(book.delete(mayor, "City", NOW).ok());
-        assertDissolved();
-        assertTrue(book.landAt(spot(0).chunk()).isEmpty());
-        assertEquals(NOW, estate.ledger.getFirst().time());
+        assertRefusedAndKept(book.ban(mayor, "City", owner, NOW));
+        assertFalse(city.banned.contains(owner));
+    }
+
+    @Test void deletingCityWithoutEconomyIsRefused() {
+        withoutEconomy();
+        assertRefusedAndKept(book.delete(mayor, "City", NOW));
+        assertTrue(book.land("City").isPresent());
     }
 
     @Test void adminDeletingCityWithoutEconomyDissolvesEstate() {

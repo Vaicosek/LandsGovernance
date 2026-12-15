@@ -7,13 +7,22 @@ group = 'dev.abex'
 repositories {
     mavenCentral()
     maven { url = 'https://jitpack.io' }
+    maven { url = 'https://repo.bluecolored.de/releases' }
     maven { url = 'https://repo.papermc.io/repository/maven-public/' }
 }
 
+// PlaceholderAPI stand-in (src/papiStub): compiled against, never packed; the real class comes from the server.
+sourceSets { papiStub }
+
 dependencies {
+    compileOnly files(sourceSets.papiStub.output)
+    papiStubCompileOnly "io.papermc.paper:paper-api:${paper_api_version}"
+    testImplementation files(sourceSets.papiStub.output)
     compileOnly "io.papermc.paper:paper-api:${paper_api_version}"
     compileOnly 'com.google.code.gson:gson:2.13.1'
     compileOnly 'com.github.MilkBowl:VaultAPI:1.7.1'
+    compileOnly 'de.bluecolored.bluemap:BlueMapAPI:2.7.2'
+    compileOnly files('../tools/staging-plugins/nuvotifier.jar') // NuVotifier 2.7.3, soft dependency: only its VotifierEvent is used
 
     testImplementation 'com.google.code.gson:gson:2.13.1'
     testImplementation 'org.mockbukkit.mockbukkit:mockbukkit-v26.3:4.118.0'
@@ -40,3 +49,12 @@ test {
 }
 
 base { archivesName = 'cities' }
+
+// The Python HTTP integration test launches the Java/MockBukkit harness after build.
+tasks.register('shopEditHarnessClasspath') {
+    dependsOn testClasses
+    def target = layout.buildDirectory.file('shop-edit-classpath.txt')
+    outputs.file(target)
+    doLast { target.get().asFile.text = sourceSets.test.runtimeClasspath.asPath }
+}
+tasks.named('build') { dependsOn 'shopEditHarnessClasspath' }

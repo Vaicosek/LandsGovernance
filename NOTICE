@@ -1,0 +1,53 @@
+Cities (LandsGovernance) - third-party code notice
+===================================================
+
+Parts of this plugin are derived from United Lands plugins, all licensed under the GNU General Public
+License v3.0 (full text: LICENSE-GPL-3.0.txt). If this plugin is distributed, the whole of it must be
+released under GPL-3.0 with its source.
+
+1. Chunk snapshots  -  src/main/java/dev/abex/gov/bukkit/ChunkSnapshots.java
+   From: UnitedRestoration, https://github.com/United-Lands/UnitedRestoration
+   File: src/main/java/org/unitedlands/restoration/classes/ChunkSnapshotManager.java
+   Commit: 944ae96a1868f96dbb49e631e91013d3cfb43b10 (copied 2026-11-14)
+   Licence: GPL-3.0
+   Changes: SQLite store replaced by one gzip file per chunk, our plugin base class and logging, city-wide
+   save/restore queued one chunk per tick, admin command /c admin snapshot ...; the binary snapshot layout
+   and the palette serialisation are kept from the original.
+   Original files carry no copyright header; copyright belongs to the UnitedRestoration authors (author
+   field in plugin.yml: Theriel_).
+
+2. Storage sorter  -  src/main/java/dev/abex/gov/bukkit/SorterCommands.java, src/main/java/dev/abex/gov/core/Sorter.java
+   From: UnitedStorage, https://github.com/United-Lands/UnitedStorage
+   File studied and re-implemented: src/main/java/org/unitedlands/storage/manager/StorageManager.java
+   Commit: dfb9a50af6539fdd961d30d535b34f2a2c6cd72b (repository head on 2026-11-14; the studied copy was saved on 2026-11-05)
+   Licence: GPL-3.0
+   Changes: rewritten as a small city-owned sorter on our claims and data file; keeps the original rule that a
+   target chest takes items it already holds and everything else goes to the overflow chest, one stack per run.
+   Not ported: filter lists, shulker unpacking, visualisation, GUI.
+
+3. Delivery contracts  -  src/main/java/dev/abex/gov/core/Contracts.java, src/main/java/dev/abex/gov/bukkit/TradeCommands.java,
+   src/main/resources/contracts.yml
+   From: UnitedTrade, https://github.com/United-Lands/UnitedTrade
+   Files ported: classes/Order, OrderItem, OrderTemplate, OrderTemplateItemGroup, TradePoint, DropoffPoint;
+   managers/OrderTemplateManager, TradePointManager, DropoffPointManager, OrderTracker; listeners/LecternListener,
+   DropoffPointListener; commands/CheckOrderCommand and the admin tradepoints/dropoffpoint handlers
+   (all under src/main/java/org/unitedlands/trade/)
+   Commit: 45b6f89d7ac5defa6e4758c7ec259ce9b78d8574 (repository head on 2026-11-16; copy saved 2026-11-05)
+   Licence: GPL-3.0
+   Changes: the template -> random order -> deadline -> penalty loop is kept; orders are stored in our data file
+   instead of a written book, the offer is shown with chat buttons instead of the Paper dialog / Floodgate form,
+   templates and prices come from contracts.yml, money goes through our Vault port, the penalty is capped at the
+   player's balance, any dropoff accepts any order.
+   Not ported: shop points and shop templates, barter orders, command rewards, QuickShop and Floodgate
+   integrations, the CMI fallback commands, shulker box contents, the order book item.
+
+4. City wars  -  src/main/java/dev/abex/gov/core/Wars.java, src/main/java/dev/abex/gov/bukkit/WarCommands.java
+   From: UnitedWar, https://github.com/United-Lands/UnitedWar
+   Files used: models/WarResult (the result table and payout shares), the PVP_KILL and leader-kill scoring, the war
+   chest, warmup and war duration settings, and defender war immunity (under src/main/java/org/unitedlands/war/)
+   Commit: 66ef3d5c091e2eec75b4185873d4dcb12bf2a997
+   Licence: GPL-3.0
+   Changes: rewritten on our cities instead of Towny; one attacker city and one defender city; the chest is paid from
+   the city treasuries; the losing side's newest chunks are unclaimed; enemies may build in a city at war with them
+   but never open its containers; the blocks of both cities are put back from chunk snapshots when the war ends.
+   Not ported: allies, mercenaries, war camps, sieges, war books, Towny war events, the Discord hooks.

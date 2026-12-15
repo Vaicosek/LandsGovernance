@@ -2,15 +2,26 @@ name: Cities
 version: '${version}'
 main: dev.abex.gov.bukkit.GovPlugin
 api-version: '26.3'
-description: City claims, elections, vetted accounts and charters.
+description: V Cities - city claims, elections, vetted accounts and charters.
 author: Vaicos
-softdepend: [Vault]
+softdepend: [Vault, VaultUnlocked, Essentials, BlueMap, CarbonChat, Votifier, NuVotifier]
 commands:
+  brewxp:
+    description: Grant brew experience points (console or command block only).
+    usage: /brewxp <player> <amount>
+    permission: cities.brew-effects
+  brewguardian:
+    description: Summon a temporary brew guardian (console or command block only).
+    usage: /brewguardian <player>
+    permission: cities.brew-effects
   c:
     aliases: [city, cities]
     description: "Your city: claims, members, elections"
     usage: /c
 permissions:
+  cities.brew-effects:
+    description: Reserved brew hooks; players are always refused, including operators.
+    default: false
   cities.admin:
     description: Vet players by hand and close elections.
     default: op

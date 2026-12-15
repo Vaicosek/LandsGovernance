@@ -5,8 +5,36 @@ roles:            # highest first; the first is the owner role
   Citizen: [BUILD, CONTAINERS, INTERACT, INVITE]
   Member: [INTERACT]
 claims:
+  # Blocks between two city centres (the spawn, else the middle of the first chunk), same world. 0 = off. Pactoria uses 220.
+  min-centre-distance: 0
   base-chunks: 8
   chunks-per-member: 4
+  # Free chunks kept between two different cities, for new cities, claims and outposts. 0 = off.
+  min-distance: 2
+  # /c outpost: a chunk away from the city, paid from the treasury; counts toward the chunk limit.
+  outpost-cost: 500
+  max-outposts: 2
+  # Proxy-nation rules: no claim, city or outpost within this many chunks of another realm's land unless that realm's leader allows the city (/c realm allow <city>). 0 = off.
+  realm-buffer: 10
+  # A NEW claim between the buffer and this many chunks gives that realm a "border claim" right: it can declare war on the claimer (base cost, no target limits). 0 = off.
+  realm-border: 30
+  # The border-claim right ends with the claim, or after this many days.
+  border-right-days: 14
+  # Members below owner may unclaim this many chunks a day (0 = no limit); every unclaim is announced in city chat.
+  max-unclaims-per-day: 2
+  # One city may be founded per connection (IP) in this many days (0 = no limit).
+  city-per-ip-days: 7
+
+# Unclaimed land (Towny's wilderness rules).
+wilderness:
+  protect-placed: true        # containers, beds and doors a player places outside claims can't be opened or broken by others
+  protect-days: 14            # for this many days after placing
+  protect-inactive-days: 7    # ...unless the owner has been away this long (or the other player's city is at war)
+  build: true                     # false = only staff build and break in unclaimed land
+  fire-spread: false              # true = fire spreads and burns blocks in unclaimed land
+  # Explosions in unclaimed land take blocks without drops and put them back after this many seconds.
+  # 0 = normal explosions; -1 = explosions break no blocks there at all. Chests and TNT are never taken.
+  explosion-revert-seconds: 60
 
 # Days a member must hold one of the voting-roles before they can vote or run.
 tenure-days: 7
@@ -43,13 +71,26 @@ flags:
   visitor-interact: false
   visitor-containers: false
 economy:
+  # Pactoria-style upkeep by value, added to the per-chunk bill: this percent of (chunks x per-chunk + building points x per-point). 0 = off.
+  upkeep-value-pct: 0
+  upkeep-value-per-chunk: 100
+  upkeep-value-per-point: 25
   day-hour: 0
+  # Charged from the city treasury once every upkeep-every-days days, per claimed chunk. 0 = no upkeep.
   upkeep-per-chunk: 1
+  upkeep-every-days: 7
+  # Share of each player-shop sale paid into the treasury of the city the shop stands in. 0.01 = 1%.
+  # City shops and admin shops pay no fee; shops outside any city pay none either.
+  shop-sale-fee: 0.01
   upkeep-grace-days: 3
   max-tax: 100
   # Maximum visitor arrival fee for a city or estate; members travel free.
   max-spawn-fee: 100
   tax-grace-days: 3
+  # A rented lot goes back to the city after this many unpaid days.
+  # Members below owner may withdraw this share of the treasury per day (1 = no limit); every withdrawal is announced.
+  withdraw-daily-share: 0.2
+  rent-grace-days: 1   # unpaid rent days before a rented lot goes back to the city (1 = the first missed day)
 
 # Realms group cities; electing the ruler never transfers the capital's ownership.
 realms:
@@ -63,6 +104,10 @@ realms:
   max-tax: 100
   # Consecutive unpaid taxes remove a non-capital city automatically.
   unpaid-days-kick: 3
+  # Daily upkeep per member city, paid from the realm treasury; a realm that can't pay for unpaid-days-kick days falls apart (0 = free).
+  upkeep-per-city: 5
+  # Extra claim chunks for each city for every OTHER city in its realm.
+  bonus-chunks-per-city: 2
   # Initial visitor fee; /c realm fee changes it. Members/allies travel free.
   spawn-fee: 0
   # Highest first. Only the ruler holds the first role; unassigned members have no realm powers.
@@ -88,3 +133,265 @@ feed:
   server-id: "cities"
   # Public Restocker base URL, e.g. https://restocker.example (no /shops suffix).
   web_base: ""
+
+# Test servers only: synthetic bot interactions and command diagnostics.
+test:
+  click-command: false
+
+trading:
+  villagers-disabled: true
+
+# Each block is independent; missing keys default to true.
+closed-sources:
+  # Block villagers, wandering traders and trader llamas except CUSTOM/COMMAND; keep existing entities.
+  villager-spawn: true
+  hostile-mobs: true
+  zombified-piglin-drops: true
+  piglin-barter: true
+  zombie-iron-drops: true
+  golem-drops: true
+  villager-breed: true
+  villager-cure: true
+
+# Ownerless, unlimited shops created by staff.
+admin-shops:
+  enabled: true
+
+brew-effects:
+  # XP points per drink command, additionally limited to 1..100000.
+  max-xp: 5000
+  guardian-seconds: 600
+  max-guardians: 0
+
+# Fraction of depot-sourced sale revenue paid to the original suppliers (0 to 1).
+depot:
+  supplier-share: 0.7
+
+# Disable hopper and hopper minecart transfers/pickups; placement stays allowed.
+hoppers:
+  disabled: true
+
+shops:
+  # Quiet time between trade clicks; repeated mining attempts restart the cooldown.
+  click-cooldown-ms: 400
+
+# City wars (rules adapted from UnitedWar, GPL-3.0, see NOTICE). /c war declare <city> needs the SETTINGS role.
+rename:
+  # /c rename and /c realm rename: money from the city or realm treasury, and the wait between renames.
+  city-cost: 500
+  realm-cost: 1000
+  cooldown-days: 7
+
+chat:
+  # Minimum gap between two city chat lines from one player, in milliseconds (0 = off).
+  cooldown-ms: 1000
+
+jail:
+  # Longest sentence an officer can give with /c jail.
+  max-minutes: 30
+  # What a jailed player pays the jailing city with /c bail to walk free (0 = no bail).
+  bail: 50
+
+war:
+  blueprints:
+    window-seconds: 30          # explosions in one war zone share one block budget per window (stacked TNT can't beat the tier)
+    enabled: true               # /c war blueprint: bought tiers raise how many blocks one explosion breaks in a war zone
+  declare-cost: 1000          # paid by the attacker's treasury into the war chest
+  notice-hours: 24            # time between declaring and the fighting
+  length-hours: 48
+  chest-share: 0.1            # share of each treasury put in the chest when the fighting starts
+  kill-score: 150
+  leader-kill-multiplier: 1.5 # killing the enemy city's owner
+  claims-lost-share: 0.2      # share of the loser's newest chunks unclaimed after a clear win
+  cooldown-days: 7            # one city can declare on the same target only this often
+  min-members: 10             # members a city needs before it can declare a war (or, as a realm's capital, a realm war)
+  min-city-age-days: 21       # the city must be this old to declare (no throwaway proxies)
+  join-lock-days: 7           # a realm can't declare a war for this long after a city joined it
+  core-hold-minutes: 30       # realm wars: holding the other side's core (capital home chunk) this long, uncontested, wins the war
+  cost-per-chunk: 20          # the war chest: added to declare-cost for every chunk the target holds; the winner gets it
+  plunder-per-chunk: 40       # the winner also takes this much per chunk from the loser's treasury (what is there, if short)
+  occupation: true            # a city that loses a conquest war is occupied by the winner's realm instead of losing 20% of its chunks (capitals are exempt)
+  occupation-tax-per-chunk: 5 # per chunk per day, from the occupied city's treasury to the occupier realm; what the treasury can't pay is added to the city's debt (ruin rule as for upkeep)
+  harbor-boats-per-hour: 6    # at most this many boats per harbor per hour, whoever asks (a second player or an alt does not reset it)
+  revolt-delay-hours: 72      # an occupied city may revolt after this long
+  revolt-cooldown-days: 7     # and at most once in this time
+  peace-pay-per-point: 0.1    # peace treaty: money demandable per war point earned
+  peace-points-per-chunk: 2000  # peace treaty: war points needed per border chunk demanded
+  peace-free-points: 5000     # the occupied side needs this many points to demand freedom (the occupier may always offer it)
+  # Battle sessions: fighting, building and capture count only inside these windows (server time zone below). An empty list = fighting any time.
+  session-times: ["19:00", "21:00"]
+  session-zone: Europe/Prague
+  session-minutes: 60
+  sessions-per-war: 7
+  control-points-per-minute: 10   # capture mode: points per minute for the side with more players in the defender's core
+  reversal-bonus: 3               # the side that retakes control pulls and scores this many times faster
+  balance-cap: 20000              # the score gap counts at most this much
+  crushing-gap: 15000             # at the end of the sessions: gap for an overwhelming win
+  decisive-gap: 5000              # gap for a normal win; below it the win is close
+  kill-repeat-minutes: 5          # no points for the same victim again within this time
+  kills-per-victim: 3             # scoring kills of one victim per war
+  immunity-hours: 168         # after a war that was fought, the defender can't be declared on again for this long
+  capital-immunity-hours: 336 # the same for a realm capital
+  min-chunks: 8               # the declaring city must hold at least this many chunks
+  min-treasury: 500           # and have at least this much in its treasury
+  max-size-gap: 3             # the attacker can't hold more than this many times the target's chunks (a border-right war is exempt)
+  fail-cooldown-hours: 12     # wait after a failed or abandoned war before declaring again
+  max-level-gap: 1            # the attacker may declare on a city at most this many development levels above its own (a border-right war is exempt)
+  restore-after: true         # put the blocks of both cities back as they were when the fighting started
+
+# City development (levels 1-5). Points: blocks members placed in the city's claims (net, capped per chunk), members seen lately,
+# the city's age, the settlement type. A war can't be declared on a city more than war.max-level-gap levels above the attacker.
+development:
+  block-points: 0.05          # per net placed block
+  chunk-cap: 40               # the most one chunk can give
+  block-points-max: 100         # the most block points a whole city can have (a total cap on top of the per-chunk one)
+  active-member-points: 5     # per member seen in the last active-days
+  active-days: 14
+  active-members-max: 20
+  age-points-per-day: 0.5
+  age-cap: 30
+  type-points: {camp: 0, village: 20, city: 50, capital: 80}
+  thresholds: [40, 120, 260, 500]   # points for level 2, 3, 4, 5
+
+# Special buildings (/c building create <type>): a closed, roofed room (or a plot, for open types) inside the city's claims that holds the listed
+# blocks. Valid buildings add development points (repeat: 1st, 2nd, 3rd+ of the same type) and some give fee discounts. `require` is one map, or a list of
+# maps (any ONE of them). Keys: a material, "A|B" for either, "*_BED" for any ending, "$NAME" for a measure of the scanner ($WATER_SOURCE, $DOCK, $BOAT,
+# $BOAT_DISPLAY, $ANIMAL, $ARMOR_STAND, $CITIZEN_SHOPS). room: false = a plot of `radius` around you instead of a closed room.
+buildings:
+  max-volume: 6000
+  repeat: [1, 0.5, 0.25]
+  level-three-needs: town_hall    # level 3 and up need one working building of this type (none = off)
+  # Trade capital: the cities with the most ACTIVE shops (stocked in the last 7 days, owned by members, standing inside a working Market or Citizen market),
+  # averaged over the last sample-days daily counts. A war on one needs an attacker of at least its development level.
+  trade-capital-top: 1
+  trade-sample-days: 7
+  boat-cooldown-seconds: 60   # harbor boat: seconds between two /c building boat per player
+  boat-cap: 3                 # and no more than this many boats within 8 blocks of the harbor spawn
+  trade-owner-min-vetted: true    # only shop owners who are vetted (the playtime check, vetting.min-playtime-hours) count for the market size
+  trade-owner-cap: 3              # at most this many shops of one owner count (alt shops don't help)
+  types:
+    town_hall: {name: Town Hall, points: 40, require: {LECTERN: 1, BELL: 1, "*_BANNER": 4}}
+    harbor:
+      name: Harbor
+      points: 35
+      room: false
+      radius: 14
+      needs-water: true
+      shop-fee-mult: 0.8
+      depot-fee-mult: 0.8
+      require:
+        - {$WATER_SOURCE: 30, $DOCK: 20, $BOAT: 2, BARREL: 1, LANTERN: 1}
+        - {$WATER_SOURCE: 30, $DOCK: 20, $BOAT_DISPLAY: 1, BARREL: 1, LANTERN: 1}
+    market: {name: Market, points: 20, shop-fee-mult: 0.5, market: true, require: {"BARREL|CHEST": 6, "*_SIGN": 3}}
+    citizen_market: {name: Citizen market, points: 30, shop-fee-mult: 0.6, market: true, citizen-market: true, require: {$CITIZEN_SHOPS: 4}}
+    religion:
+      name: Church or temple
+      points: 15
+      require:
+        - {BELL: 1, CANDLE: 2}
+        - {"LECTERN|ENCHANTING_TABLE": 1, CANDLE: 4}
+    barracks: {name: Barracks, points: 20, require: {"*_BED": 4, $ARMOR_STAND: 2, SMITHING_TABLE: 1}}
+    farm:
+      name: Farm or ranch
+      points: 15
+      room: false
+      radius: 12
+      require:
+        - {FARMLAND: 64, "COMPOSTER|HAY_BLOCK": 1, "*_FENCE|*_FENCE_GATE": 8}
+        - {$ANIMAL: 6, "COMPOSTER|HAY_BLOCK": 1, "*_FENCE|*_FENCE_GATE": 8}
+    house_smithy: {name: Smithy house, points: 10, require: {"BLAST_FURNACE|ANVIL": 1, "*_BED": 1, "*_DOOR": 1}}
+    house_library: {name: Library house, points: 10, require: {"LECTERN|BOOKSHELF": 1, "*_BED": 1, "*_DOOR": 1}}
+    house_fletcher: {name: Fletcher house, points: 10, require: {FLETCHING_TABLE: 1, "*_BED": 1, "*_DOOR": 1}}
+    house_cartographer: {name: Cartographer house, points: 10, require: {CARTOGRAPHY_TABLE: 1, "*_BED": 1, "*_DOOR": 1}}
+    house_brewery: {name: Brewery house, points: 10, require: {BREWING_STAND: 1, "*_BED": 1, "*_DOOR": 1}}
+    house_butcher: {name: Butcher house, points: 10, require: {SMOKER: 1, "*_BED": 1, "*_DOOR": 1}}
+    house_mason: {name: Mason house, points: 10, require: {STONECUTTER: 1, "*_BED": 1, "*_DOOR": 1}}
+    house_shepherd: {name: Shepherd house, points: 10, require: {LOOM: 1, "*_BED": 1, "*_DOOR": 1}}
+    house_leatherworker: {name: Leatherworker house, points: 10, require: {CAULDRON: 1, "*_BED": 1, "*_DOOR": 1}}
+    house_weaponsmith: {name: Weaponsmith house, points: 10, require: {GRINDSTONE: 1, "*_BED": 1, "*_DOOR": 1}}
+    house_toolsmith: {name: Toolsmith house, points: 10, require: {SMITHING_TABLE: 1, "*_BED": 1, "*_DOOR": 1}}
+    house_fisher: {name: Fisherman house, points: 10, require: {BARREL: 1, "*_BED": 1, "*_DOOR": 1}}
+    watchtower: {name: Watchtower, enabled: false, points: 10, room: false, radius: 6, min-height: 20, require: {BELL: 1}}
+    walls: {name: Walls and gate, enabled: false, points: 10, room: false, radius: 20, require: {"*_WALL|STONE_BRICKS|COBBLESTONE": 40}}
+
+# Settlement types (/c upgrade, /c downgrade): camp -> village -> city; a city that is its realm's capital is a capital.
+# start: what a new city begins as (camp, village or city). Cities that existed before this feature are cities.
+settlement:
+  start: camp
+  camp:
+    max-chunks: 4
+    decay-days: 7            # no member online this long: the camp turns back into free land (0 = never)
+    outposts: 0
+  village:
+    max-chunks: 12
+    min-members: 3           # to upgrade camp -> village
+    upgrade-cost: 500
+    upkeep-mult: 0.5
+    tax-cap-mult: 0.5
+    outposts: 1
+  city:
+    min-members: 6           # to upgrade village -> city
+    min-chunks: 8
+    upgrade-cost: 3000
+    outposts: 2
+  capital:
+    bonus-chunks: 8
+    war-loss-share: 0.1      # of the treasury, paid to the winner when the capital loses a war
+    outposts: 3
+
+# Government types (/c gov). Every number can change; multipliers are on the normal value.
+gov:
+  change-cost: 1000          # from the city treasury, each change
+  change-cooldown-days: 7
+  kingdom:
+    heir-inactive-days: 21   # the heir takes the crown when the ruler stays away this long (0 = off)
+  oligarchy:
+    min: 3                   # oligarchs including the owner
+    max: 5
+    vote-hours: 24           # a pending decision expires after this
+    upkeep-mult: 0.7
+    tax-cap-mult: 1.5
+  dictatorship:
+    tax-cap-mult: 0.5
+    war-cost-mult: 0.5
+    war-notice-mult: 0.5
+    revolt-share: 0.6        # of the other members
+    revolt-min-members: 3
+    revolt-window-days: 7
+  horde:
+    max-chunks: 4
+    war-cost-mult: 0.5
+    war-cooldown-mult: 0.5
+    kill-score-mult: 2
+    move-cost: 100           # /c camp
+
+# Debt, ruins and inactive cities (Towny's bankruptcy and ruins).
+ruins:
+  # Unpaid upkeep puts the treasury below zero (no chunk is taken). A city in debt can't claim, build outposts or declare war.
+  debt: true
+  max-debt-periods: 3   # debt deeper than this many upkeep bills: the city falls into ruin
+  inactive-days: 30     # no member played for this many days: the city falls into ruin; 0 = off
+  ruin-days: 7          # a ruin is open to everyone, then deleted after this many days
+  reclaim-cost: 500     # a former member pays this to rebuild the ruin and become its owner
+
+# Web map of every city (a small built-in web server; no map plugin needed). Open the port on the host first.
+webmap:
+  enabled: false
+  port: 8124
+  bind: "0.0.0.0"
+  # The address players click in /c webmap, e.g. http://play.example.net:8124/ ; empty = http://localhost:<port>/
+  public-url: ""
+  title: "V Cities"
+
+bluemap:
+  url: ""                     # the address players click in /c webmap, e.g. http://play.example.net:8100/ ; when set it replaces the old built-in web map
+  enabled: true               # draws city areas, capitals and active wars on BlueMap when that plugin is installed (soft dependency)
+  refresh-seconds: 60
+
+votes:
+  enabled: true               # NuVotifier is installed: each vote pays the player (needs a second port for Votifier on the host)
+  reward: 100
+  cooldown-hours: 12          # one reward per player per voting site in this time
+  announce: true
+  # Only votes from these sites pay (names exactly as the vote site sends them). Empty = nobody is paid. A player is paid at most once per site per cooldown and never for more sites than listed per day.
+  sites: []

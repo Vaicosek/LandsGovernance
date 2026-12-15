@@ -1,0 +1,37 @@
+# Delivery contracts (ported from UnitedTrade, GPL-3.0; see NOTICE).
+# A trade point offers one random contract from its templates. After an offer is taken (or on
+# /c admin trade restock) a new one comes after restock-minutes. Reward = amount x price for each item,
+# rounded to cents; penalty = that share of the reward, taken if the order runs out (never below 0 money).
+# Reload with /c admin trade reload.
+restock-minutes: 30
+templates:
+  baker:
+    customer: "The miller"
+    description: "The mill is short of grain for the week's bread."
+    minutes: 60
+    penalty: 0.25
+    items:
+      - {material: WHEAT, min: 32, max: 64, price: 0.5}
+  builder:
+    customer: "The master builder"
+    description: "Timber and stone for a new bridge."
+    minutes: 90
+    penalty: 0.25
+    items:
+      - {material: OAK_LOG, min: 32, max: 64, price: 0.6}
+      - {material: COBBLESTONE, min: 64, max: 128, price: 0.1}
+  kitchen:
+    customer: "The tavern kitchen"
+    description: "Cooked food for a feast tonight."
+    minutes: 60
+    penalty: 0.3
+    items:
+      - {material: BREAD, min: 16, max: 32, price: 1.5}
+      - {material: BAKED_POTATO, min: 16, max: 32, price: 1.0}
+  quarry:
+    customer: "The quarry foreman"
+    description: "Coal for the lime kilns."
+    minutes: 120
+    penalty: 0.2
+    items:
+      - {material: COAL, min: 16, max: 48, price: 1.0}

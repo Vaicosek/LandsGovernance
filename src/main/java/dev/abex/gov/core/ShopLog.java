@@ -18,6 +18,6 @@ public final class ShopLog {
         return time.format(DateTimeFormatter.ofPattern(today ? "HH:mm" : "dd.MM HH:mm", Locale.ROOT))
                 + " · " + playerName + (sale.side() == Sale.Side.BUY ? " bought " : " sold ")
                 + sale.qty() + " " + sale.item() + " for " + String.format(Locale.ROOT, "%.2f", sale.price())
-                + " · " + location(sale.shopKey());
+                + (sale.owner() == null ? " · SERVER" : "") + " · " + location(sale.shopKey());
     }
 }

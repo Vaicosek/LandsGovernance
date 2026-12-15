@@ -27,8 +27,9 @@ public final class SaleFeed {
         fields.put("time_ms", sale.time());
         fields.put("server", server);
         fields.put("shop", sale.shopKey());
-        fields.put("owner_uuid", sale.owner().toString());
-        fields.put("owner_name", ownerName);
+        // The bot requires a UUID string; this wire-only sentinel is never an economy account.
+        fields.put("owner_uuid", sale.owner() == null ? "00000000-0000-0000-0000-000000000000" : sale.owner().toString());
+        fields.put("owner_name", sale.owner() == null ? "SERVER" : ownerName);
         fields.put("city", sale.city());
         fields.put("player_uuid", sale.player().toString());
         fields.put("player_name", playerName);
@@ -62,6 +63,17 @@ public final class SaleFeed {
 
     public Optional<Pending> due(long now) {
         return data.saleFeed.stream().filter(p -> p.nextAttempt() <= now).findFirst();
+    }
+
+    /** Only ids included in a successful disk snapshot may leave the outbox. */
+    public Optional<Pending> due(long now, long durableSaleId) {
+        return data.saleFeed.stream().filter(p -> p.nextAttempt() <= now)
+                .filter(p -> saleId(p) <= durableSaleId).findFirst();
+    }
+
+    private static long saleId(Pending pending) {
+        try { return Long.parseLong(pending.eventId().substring(pending.eventId().lastIndexOf(':') + 1)); }
+        catch (RuntimeException malformed) { return Long.MAX_VALUE; }
     }
 
     /** Status 0 represents a network error. A dropped in-flight entry must never be resurrected. */

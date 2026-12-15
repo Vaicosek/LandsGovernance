@@ -48,7 +48,23 @@ public final class RealmService {
   r.put("Steward",Set.of(REALM_TREASURY,REALM_TAX));r.put("Envoy",Set.of(REALM_RELATIONS,REALM_INVITE));return RoleSet.of(r);
  }
  private static String key(String s){return s.toLowerCase(Locale.ROOT);}
- public Optional<Realm> realm(String name){return Optional.ofNullable(data.realms.get(key(name)));}
+ public Optional<Realm> realm(String name){
+  if(name==null)return Optional.empty();
+  Realm direct=data.realms.get(key(name));if(direct!=null)return Optional.of(direct);
+  return data.realms.values().stream().filter(r->r.displayName!=null&&r.displayName.equalsIgnoreCase(name.trim())).findFirst();
+ }
+ /** /c realm rename: the ruler sets (or clears) the display name; the key stays. */
+ public Result rename(UUID actor,Realm r,String display,long now,double cost,long cooldownMillis){
+  if(!owner(r,actor))return Result.no("Only the ruler can rename the realm.");
+  display=display==null?null:display.trim();boolean clear=display!=null&&display.equalsIgnoreCase(r.name);
+  if(!clear&&!LandBook.validDisplay(display))return Result.no("Use 3-32 letters, numbers, spaces, - or ' for a name (no colours or tags).");
+  if(!clear)for(Realm o:data.realms.values()){if(o==r)continue;if(o.name.equalsIgnoreCase(display)||(o.displayName!=null&&o.displayName.equalsIgnoreCase(display)))return Result.no("Another realm already uses that name.");}
+  if(!clear&&r.displayName!=null&&r.displayName.equalsIgnoreCase(display))return Result.no("That is already its name.");
+  if(r.renamedAt!=null&&now-r.renamedAt<cooldownMillis)return Result.no("Renaming again is possible in "+((cooldownMillis-(now-r.renamedAt)+3_599_999L)/3_600_000L)+" hours.");
+  if(cost>0){if(economy==null)return Result.no("No economy plugin installed.");if(r.balance<cost)return Result.no("The realm treasury needs "+cost+" to rename the realm.");Bank.record(r,now,actor,-cost,"Rename");}
+  r.displayName=clear?null:display;r.renamedAt=now;
+  return Result.ok(clear?r.name+" uses its plain name again.":Names.literal(r.name)+" is now called "+display+".");
+ }
  public List<Realm> list(){return List.copyOf(data.realms.values());}
  public Optional<Realm> ofCity(String name){return list().stream().filter(r->r.cities.containsKey(key(name))).findFirst();}
  public Set<UUID> members(Realm r){Set<UUID> out=new LinkedHashSet<>();for(String c:r.cities.keySet())book.land(c).ifPresent(l->out.addAll(l.members.keySet()));return out;}
@@ -83,7 +99,7 @@ public final class RealmService {
   if(realm(name).isPresent())return Result.no("That realm name is taken.");
   double cost=economy==null?0:settings.createCost();
   if(c.balance<cost)return Result.no("The city treasury cannot cover realm creation.");
-  Realm r=new Realm();r.name=name;r.capital=c.name;r.spawn=c.spawn;r.spawnFee=settings.spawnFee();r.cities.put(key(c.name),now);setRuler(r,actor);
+  Realm r=new Realm();r.name=name;r.capital=c.name;r.spawn=c.spawn;r.spawnFee=settings.spawnFee();r.cities.put(key(c.name),now);c.neutral=false;setRuler(r,actor);
   if(cost>0)Bank.record(c,now,actor,-cost,"REALM_CREATE");data.realms.put(key(name),r);
   return Result.ok("Created realm "+name+".");
  }
@@ -95,7 +111,8 @@ public final class RealmService {
  public Result accept(UUID actor,String name,String city,long now){
   Realm r=realm(name).orElse(null);Land c=book.land(city).orElse(null);String k=key(name)+"|"+key(city);
   if(r==null||c==null||!actor.equals(c.owner)||ofCity(city).isPresent()||data.realmInvites.getOrDefault(k,Long.MIN_VALUE)<=now)return Result.no("Only the invited city owner can accept a valid invitation.");
-  r.cities.put(key(c.name),now);data.realmInvites.remove(k);tell(r,c.name+" joined "+r.name+".");return Result.ok("Joined "+r.name+".");
+  Result rejoin=rejoinCheck(r,c,now);if(!rejoin.ok())return rejoin;
+  r.cities.put(key(c.name),now);c.neutral=false;data.realmInvites.remove(k);tell(r,c.name+" joined "+r.name+".");return Result.ok("Joined "+r.name+".");
  }
  public Result decline(UUID actor,String name,String city){
   Land c=book.land(city).orElse(null);if(c==null||!actor.equals(c.owner))return Result.no("Only the city owner can decline.");
@@ -103,6 +120,10 @@ public final class RealmService {
  }
  private void detach(Realm r,Land c){
   announcer.accept(c.name,c.name+" left realm "+r.name+".");r.cities.remove(key(c.name));r.unpaid.remove(key(c.name));
+  // the realm's bonus claims go with the membership: release what is above each city's own cap, newest first
+  int freed=book.trimToLimit(c);
+  for(String other:new ArrayList<>(r.cities.keySet()))book.land(other).ifPresent(m->{int n=book.trimToLimit(m);if(n>0)announcer.accept(m.name,n+" claim(s) above the city's own cap were released: the realm bonus shrank.");});
+  if(freed>0)announcer.accept(c.name,freed+" claim(s) above the city's own cap were released (newest first).");
   // Explicitly revoke every departing city's assigned roles, even for dual city members.
   c.members.keySet().forEach(r.roles::remove);pruneBallot(r);
   tell(r,c.name+" left realm "+r.name+".");
@@ -115,14 +136,21 @@ public final class RealmService {
   Land c=book.land(city).orElse(null);if(c==null||!r.cities.containsKey(key(city)))return Result.no("That city is not a member.");
   detach(r,c);return Result.ok("City removed.");
  }
+ /** How many chunks of this city would be released if it left the realm now. */
+ public long chunksLostOnLeave(Realm r,String city){
+  Land c=book.land(city).orElse(null);if(c==null)return 0;
+  long own=book.limit(c)-bonusChunks(c);return Math.max(0,c.chunks.size()-own);
+ }
  public Result leave(UUID actor,Realm r,String city,long now){
   Land c=book.land(city).orElse(null);if(c==null||!actor.equals(c.owner)||!r.cities.containsKey(key(city)))return Result.no("Only a member city owner can leave.");
   if(r.capital.equalsIgnoreCase(city))return Result.no("The capital cannot leave.");
+  if(c.occupiedBy!=null)return Result.no("An occupied city can't leave its realm.");
   detach(r,c);return Result.ok("Left realm.");
  }
  public Result capital(UUID actor,Realm r,String city,long now,boolean staff){
   if(!owner(r,actor)&&!staff)return Result.no("Only the ruler can move the capital.");
   Result b=block(r,now,staff,"capital by "+actor);if(!b.ok())return b;
+  for(String cn:r.cities.keySet())if(atWar.test(cn))return Result.no("Not during a war."); // staff too: the war core is fixed, but nobody moves a capital mid-war
   Land c=book.land(city).orElse(null);if(c==null||!r.cities.containsKey(key(city)))return Result.no("Choose a member city.");
   r.capital=c.name;r.spawn=c.spawn;r.unpaid.remove(key(c.name));ruler(r);tell(r,c.name+" is now the capital.");return Result.ok("Capital moved.");
  }
@@ -141,12 +169,31 @@ public final class RealmService {
   erase(r);return Result.ok("Realm deleted; treasury paid to the capital.");
  }
  /** Called by the single city deletion path before removing its membership and owner data. */
- public Result deletingCity(Land c,long now){
+ public Result checkDeletingCity(Land c,long now,boolean staff){
+  Realm r=ofCity(c.name).orElse(null);
+  if(r==null)return Result.ok("No realm.");
+  if(r.cities.size()==1||r.capital.equalsIgnoreCase(c.name)){
+   Result b=block(r,now,staff,"city delete");if(!b.ok())return b;
+  }
+  if(!staff&&r.cities.size()==1&&r.balance>0&&economy==null)return Result.no(LandBook.MONEY_OFF);
+  return Result.ok("Allowed.");
+ }
+ public Result deletingCity(Land c,long now){return deletingCity(c,now,false);}
+ public Result deletingCity(Land c,long now,boolean staff){
+  Result check=checkDeletingCity(c,now,staff);if(!check.ok())return check;
   Realm r=ofCity(c.name).orElse(null);if(r==null){data.realmInvites.keySet().removeIf(k->k.endsWith("|"+key(c.name)));return Result.ok("No realm.");}
   if(r.cities.size()==1){
-   if(r.balance>0){if(economy==null)return Result.no("Economy unavailable; realm payout retained.");
-    try{economy.deposit(c.owner,r.balance);}catch(RuntimeException fail){return Result.no("Realm payout failed; city retained.");}
-    Bank.record(r,now,c.owner,-r.balance,"REALM_LAST_CAPITAL");}
+   if(r.balance>0){
+    if(economy==null){
+     audit.accept("Dropped realm treasury balance "+r.balance+" for "+r.name+": no economy provider.");
+     Bank.record(r,now,c.owner,-r.balance,"Balance dropped: no economy provider");
+    }else{
+     double amount=MoneyAmounts.cents(r.balance);
+     if(!MoneyAmounts.optional(amount))return Result.no("Realm payout failed; city retained.");
+     try{if(amount>0)economy.deposit(c.owner,amount);}catch(RuntimeException fail){return Result.no("Realm payout failed; city retained.");}
+     Bank.record(r,now,c.owner,-r.balance,"REALM_LAST_CAPITAL");
+    }
+   }
    data.realmInvites.keySet().removeIf(k->k.endsWith("|"+key(c.name)));
    erase(r);return Result.ok("Realm closed.");
   }
@@ -210,39 +257,117 @@ public final class RealmService {
     if(now>=last+settings.termDays()*DAY)elections.startElection(r.name,ruler(r),ElectionService.OWNER_OFFICE,0,now);
    }
   }
-  if(economy!=null)for(var en:new ArrayList<>(data.pendingRefunds.entrySet()))try{economy.deposit(en.getKey(),en.getValue());data.pendingRefunds.remove(en.getKey());}catch(RuntimeException failure){audit.accept("Refund remains reserved for "+en.getKey());}
+  if(economy!=null)for(var en:new ArrayList<>(data.pendingRefunds.entrySet()))try{double amount=MoneyAmounts.cents(en.getValue());if(!MoneyAmounts.optional(amount))continue;if(amount>0)economy.deposit(en.getKey(),amount);data.pendingRefunds.remove(en.getKey());}catch(RuntimeException failure){audit.accept("Refund remains reserved for "+en.getKey());}
  }
  public Result deposit(UUID actor,Realm r,double amount,long now){
   if(economy==null)return Result.no("No economy plugin installed.");if(!members(r).contains(actor))return Result.no("Only realm members can deposit.");
-  if(!valid(amount)||!Double.isFinite(r.balance+amount))return Result.no("Choose a positive finite amount.");
-  if(economy.balance(actor)<amount||!economy.withdraw(actor,amount))return Result.no("You cannot pay that amount.");
-  Bank.record(r,now,actor,amount,"REALM_DEPOSIT");return Result.ok("Deposited "+amount+".");
+  if(!valid(amount)||!Double.isFinite(r.balance+amount))return Result.no(MoneyAmounts.HELP);
+  double before=economy.balance(actor);if(before<amount)return Result.no("You cannot pay that amount.");
+  if (!book.moneyReady()) return Result.no("The money system is starting up. Try again in a few seconds.");
+  String op=book.opBegin(actor,-amount,"realm",r.name,before,now);
+  if(!economy.withdraw(actor,amount)){book.opAbort(op);return Result.no("You cannot pay that amount.");}
+  Bank.record(r,now,actor,amount,"REALM_DEPOSIT");book.opApplied(op);return Result.ok("Deposited "+amount+".");
+ }
+ private double withdrawShare=1;
+ private java.util.function.Predicate<String> atWar=c->false;
+ /** Share of the realm treasury a non-ruler with REALM_TREASURY may take per day (1 = no limit). */
+ public void withdrawShare(double share){withdrawShare=Math.max(0,Math.min(1,share));}
+ /** City name -> true while that city is in a war; the realm treasury is locked while any member city is. */
+ public void atWar(java.util.function.Predicate<String> p){atWar=p;}
+ private double takenToday(Realm r,UUID who,long now){
+  double used=0;for(LedgerEntry e:r.ledger)if(who.equals(e.who())&&e.amount()<0&&"REALM_WITHDRAW".equals(e.reason())&&now-e.time()<DAY)used-=e.amount();return used;
  }
  public Result withdraw(UUID actor,Realm r,double amount,long now,boolean staff){
   if(economy==null)return Result.no("No economy plugin installed.");if(!has(r,actor,REALM_TREASURY)&&!staff)return Result.no("You need REALM_TREASURY.");
-  if(!valid(amount)||amount>r.balance)return Result.no("Choose an amount the treasury can cover.");
+  if(!valid(amount))return Result.no(MoneyAmounts.HELP);
+  if(amount>r.balance)return Result.no("Choose an amount the treasury can cover.");
+  if(!staff)for(String city:r.cities.keySet())if(atWar.test(city))return Result.no("A member city is in a war: the realm treasury is locked until it is over.");
+  if(!staff&&withdrawShare<1&&!owner(r,actor)){
+   double used=takenToday(r,actor,now),cap=Math.floor((r.balance+used)*withdrawShare*100)/100;
+   if(used+amount>cap+0.0001)return Result.no("Realm officers below the ruler may take at most "+Math.round(withdrawShare*100)+"% of the treasury per day: you can take "+Math.max(0,Math.round((cap-used)*100)/100.0)+" more today.");
+  }
   String day=Long.toString(Math.floorDiv(now,DAY));double used=r.withdrawn.getOrDefault(day,0.0);
   if(!Double.isFinite(used+amount))return Result.no("Daily withdrawal total is too large.");
   if(!data.realmGovernance.openElections(r.name).isEmpty()&&used+amount>settings.electionWithdrawCap()){
    Result b=block(r,now,staff,"withdraw cap by "+actor);if(!b.ok())return b;
   }
-  try{economy.deposit(actor,amount);}catch(RuntimeException failure){return Result.no("Payout failed; treasury retained.");}
-  Bank.record(r,now,actor,-amount,"REALM_WITHDRAW");r.withdrawn.keySet().removeIf(k->!k.equals(day));r.withdrawn.put(day,used+amount);return Result.ok("Withdrew "+amount+".");
+  if (!book.moneyReady()) return Result.no("The money system is starting up. Try again in a few seconds.");
+  String op=book.opBegin(actor,amount,"realm",r.name,economy.balance(actor),now);
+  try{economy.deposit(actor,amount);}catch(RuntimeException failure){book.opAbort(op);return Result.no("Payout failed; treasury retained.");}
+  Bank.record(r,now,actor,-amount,"REALM_WITHDRAW");book.opApplied(op);r.withdrawn.keySet().removeIf(k->!k.equals(day));r.withdrawn.put(day,used+amount);tell(r,actor+" withdrew "+amount+" from the realm treasury.");return Result.ok("Withdrew "+amount+".");
  }
- private static boolean valid(double a){return Double.isFinite(a)&&a>0;}
+ private static boolean valid(double a){return MoneyAmounts.positive(a);}
+ public long bonusChunks(Land c){
+  Realm r=ofCity(c.name).orElse(null);return r==null?0:(long)settings.bonusChunksPerCity()*Math.max(0,r.cities.size()-1);
+ }
+ public Result setBoard(UUID actor,Realm r,String text){
+  if(!has(r,actor,REALM_RELATIONS))return Result.no("You need REALM_RELATIONS.");
+  if(text!=null&&text.length()>200)return Result.no("The board holds at most 200 characters.");
+  r.board=text==null||text.isBlank()?null:text.trim();return Result.ok(r.board==null?"Board cleared.":"Board set.");
+ }
+ public Result setOpen(UUID actor,Realm r,boolean open){
+  if(!has(r,actor,REALM_INVITE))return Result.no("You need REALM_INVITE.");
+  r.open=open;return Result.ok(r.name+(open?" is open: any city owner can join with /c realm join "+r.name+".":" is closed again: cities join by invitation."));
+ }
+ /** A city kicked for unpaid tax waits 7 days and pays the tax it still owed before it can come back. */
+ private Result rejoinCheck(Realm r,Land c,long now){
+  String k=key(r.name)+"|"+key(c.name);Long until=data.realmRejoin.get(k);
+  if(until!=null&&now<until)return Result.no(c.name+" was removed from "+r.name+" for unpaid tax and can rejoin in "+((until-now+3_599_999L)/3_600_000L)+" hours.");
+  double debt=data.realmDebt.getOrDefault(k,0.0);
+  if(debt>0){if(c.balance<debt)return Result.no(c.name+" still owes "+debt+" in realm tax; deposit it first.");
+   Bank.record(c,now,null,-debt,"REALM_TAX debt");Bank.record(r,now,null,debt,"REALM_TAX debt");data.realmDebt.remove(k);}
+  data.realmRejoin.remove(k);return Result.ok("");
+ }
+ public Result joinOpen(UUID actor,String name,String city,long now){
+  Realm r=realm(name).orElse(null);Land c=book.land(city).orElse(null);
+  if(r==null)return Result.no("No realm called "+name+".");
+  if(c==null||!actor.equals(c.owner))return Result.no("Only a city owner can join a realm.");
+  if(!r.open)return Result.no(r.name+" is closed; ask for an invitation.");
+  if(ofCity(c.name).isPresent())return Result.no(c.name+" already belongs to a realm.");
+  if(c.ruinedAt>0)return Result.no(c.name+" is in ruins.");
+  Result rejoin=rejoinCheck(r,c,now);if(!rejoin.ok())return rejoin;
+  r.cities.put(key(c.name),now);c.neutral=false;tell(r,c.name+" joined "+r.name+".");return Result.ok("Joined "+r.name+".");
+ }
+ /** The leader lets a city claim inside the realm's hard buffer (/c realm allow <city> [off]). */
+ public Result allowClaims(UUID actor,Realm r,String city,boolean on){
+  if(!actor.equals(ruler(r)))return Result.no("Only the realm leader can allow a city to claim near "+r.shown()+".");
+  Land c=book.land(city).orElse(null);String k=key(r.name)+"|"+key(c==null?city:c.name);
+  if(on)data.realmAllow.add(k);else data.realmAllow.remove(k);
+  return Result.ok((c==null?city:c.name)+(on?" may now claim inside the buffer around ":" may no longer claim inside the buffer around ")+r.shown()+".");
+ }
+ /** As tax(actor,r,amount), but an increase only starts 24 hours after member cities are told; a decrease applies at once. */
+ public Result tax(UUID actor,Realm r,double amount,long now){
+  if(!has(r,actor,REALM_TAX))return Result.no("You need REALM_TAX.");
+  if(!MoneyAmounts.optional(amount)||amount>settings.maxTax())return Result.no(MoneyAmounts.HELP + " Use 0 to disable tax; maximum " + settings.maxTax() + ".");
+  if(amount>r.tax){r.pendingTax=amount;r.taxAt=now+DAY;tell(r,"Realm daily city tax rises to "+amount+" in 24 hours (now "+r.tax+").");return Result.ok("Tax increase announced: it starts in 24 hours.");}
+  r.pendingTax=0;r.taxAt=0;r.tax=amount;if(amount==0)r.unpaid.clear();tell(r,"Realm daily city tax is now "+amount+".");return Result.ok("Realm tax set.");
+ }
  public Result tax(UUID actor,Realm r,double amount){
   if(!has(r,actor,REALM_TAX))return Result.no("You need REALM_TAX.");
-  if(!Double.isFinite(amount)||amount<0||amount>settings.maxTax())return Result.no("Choose a tax from 0 to "+settings.maxTax()+".");
+  if(!MoneyAmounts.optional(amount)||amount>settings.maxTax())return Result.no(MoneyAmounts.HELP + " Use 0 to disable tax; maximum " + settings.maxTax() + ".");
   r.tax=amount;if(amount==0)r.unpaid.clear();tell(r,"Realm daily city tax is now "+amount+".");return Result.ok("Realm tax set.");
  }
  /** Daily idempotence is persisted separately from the existing city day scheduler. */
  public void taxDay(long now){
-  if(economy==null)return;long day=Math.floorDiv(now,DAY);if(data.lastRealmDay!=null&&day<=data.lastRealmDay)return;
+  if(economy==null)return;
+  for(Realm pr:list())if(pr.taxAt>0&&now>=pr.taxAt){pr.tax=pr.pendingTax;pr.pendingTax=0;pr.taxAt=0;}
+  long day=Math.floorDiv(now,DAY);if(data.lastRealmDay!=null&&day<=data.lastRealmDay)return;
   for(Realm r:list())for(String name:new ArrayList<>(r.cities.keySet())){
    if(name.equals(key(r.capital))||r.tax<=0){r.unpaid.remove(name);continue;}Land c=book.land(name).orElse(null);if(c==null)continue;
    if(!Double.isFinite(r.balance+r.tax)){announcer.accept(c.name,"Realm treasury cannot receive tax; no payment or strike.");continue;}
    if(c.balance>=r.tax){Bank.record(c,now,null,-r.tax,"REALM_TAX");Bank.record(r,now,null,r.tax,"REALM_TAX");r.unpaid.remove(name);}
-   else {int strikes=r.unpaid.merge(name,1,Integer::sum);announcer.accept(c.name,"Owner: realm tax unpaid for "+strikes+" days.");if(strikes>=settings.unpaidDaysKick())detach(r,c);}
+   else {int strikes=r.unpaid.merge(name,1,Integer::sum);announcer.accept(c.name,"Owner: realm tax unpaid for "+strikes+" days.");if(strikes>=settings.unpaidDaysKick()){String rk=key(r.name)+"|"+name;data.realmRejoin.put(rk,now+7*DAY);data.realmDebt.merge(rk,r.tax*strikes,Double::sum);detach(r,c);}}
+  }
+  if(settings.upkeepPerCity()>0)for(Realm r:list()){
+   // a city counts toward the realm's upkeep only after a week in the realm; before that it pays its own share
+   int counted=0;for(var e:r.cities.entrySet()){
+    if(e.getKey().equals(key(r.capital))||now-e.getValue()>=7*DAY)counted++;
+    else book.land(e.getKey()).ifPresent(c->{if(c.balance>=settings.upkeepPerCity())Bank.record(c,now,null,-settings.upkeepPerCity(),"REALM_UPKEEP (own share)");});
+   }
+   double cost=settings.upkeepPerCity()*counted;
+   if(r.balance>=cost){Bank.record(r,now,null,-cost,"REALM_UPKEEP");r.upkeepStrikes=0;}
+   else{r.upkeepStrikes++;tell(r,"Realm upkeep ("+cost+") unpaid for "+r.upkeepStrikes+" days; the treasury has "+r.balance+".");
+    if(r.upkeepStrikes>=settings.unpaidDaysKick()){tell(r,r.name+" fell apart: it could not pay its upkeep.");erase(r);}}
   }
   data.lastRealmDay=day;
  }
@@ -294,11 +419,12 @@ public final class RealmService {
  }
  public Result setSpawn(UUID actor,Realm r,Spot spot){
   if(!has(r,actor,REALM_SPAWN))return Result.no("You need REALM_SPAWN.");
+  for(String cn:r.cities.keySet())if(atWar.test(cn))return Result.no("Not during a war.");
   if(book.landAt(spot.chunk()).map(l->!l.name.equalsIgnoreCase(r.capital)).orElse(true))return Result.no("Stand in the capital.");
   r.spawn=spot;return Result.ok("Realm spawn set.");
  }
  public Result publicSpawn(UUID actor,Realm r,boolean on){if(!has(r,actor,REALM_SPAWN))return Result.no("You need REALM_SPAWN.");r.publicSpawn=on;return Result.ok("Realm public spawn "+(on?"on.":"off."));}
- public Result fee(UUID actor,Realm r,double amount){if(!has(r,actor,REALM_SPAWN))return Result.no("You need REALM_SPAWN.");if(!Double.isFinite(amount)||amount<0)return Result.no("Choose a finite nonnegative fee.");r.spawnFee=amount;return Result.ok("Realm spawn fee set.");}
+ public Result fee(UUID actor,Realm r,double amount){if(!has(r,actor,REALM_SPAWN))return Result.no("You need REALM_SPAWN.");if(!MoneyAmounts.optional(amount))return Result.no(MoneyAmounts.HELP);r.spawnFee=amount;return Result.ok("Realm spawn fee set.");}
  public Result spawn(UUID actor,Realm r,long now){
   if(r==null||r.spawn==null)return Result.no("No realm spawn.");if(enemy(actor,r,now))return Result.no("Enemies cannot use this spawn.");
   Land cap=book.land(r.capital).orElse(null);if(cap==null||cap.banned.contains(actor))return Result.no("You cannot enter the capital.");

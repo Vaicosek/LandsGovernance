@@ -18,7 +18,7 @@ public final class ClaimMap {
                 Kind kind = land == null ? Kind.WILD : viewer.equals(land.plots.get(chunk.key())) ? Kind.OWN_PLOT
                         : land.members.containsKey(viewer) ? Kind.OWN_LAND : Kind.OTHER_LAND;
                 if (chunk.equals(center)) kind = Kind.YOU;
-                row.add(new Cell(chunk, kind, land == null ? "Wilderness" : book.estateAt(chunk).map(e -> e.name + " (" + land.name + ")").orElse(land.name),
+                row.add(new Cell(chunk, kind, land == null ? "Wilderness" : book.estateAt(chunk).map(e -> e.name + " (" + land.shown() + ")").orElse(land.shown()),
                         land == null && book.touches(viewer, chunk)));
             }
             rows.add(List.copyOf(row));
